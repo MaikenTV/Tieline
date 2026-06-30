@@ -1,0 +1,1343 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tieline — Mapa de Personajes</title>
+<meta name="description" content="Tieline: organiza los personajes de tus series favoritas, sus relaciones y bandos en un tablero visual estilo investigación.">
+<style>
+  @font-face {
+    font-family: 'Courier Prime';
+    src: local('Courier New');
+  }
+
+  :root{
+    --cork-1:#3a2c1c;
+    --cork-2:#2b2014;
+    --paper:#f1e7cf;
+    --paper-dark:#e3d4ad;
+    --ink:#221a12;
+    --ink-soft:#5a4a35;
+    --thread:#a8261f;
+    --thread-glow:#c93a30;
+    --gold:#b8924a;
+    --pin-shadow: rgba(0,0,0,.45);
+  }
+
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; height:100%; width:100%;
+    overflow:hidden;
+    font-family:'Courier New', Courier, monospace;
+    background:var(--cork-2);
+  }
+
+  /* ---------- CORK BACKGROUND ---------- */
+  #board{
+    position:absolute; inset:0;
+    background:
+      radial-gradient(ellipse at 20% 20%, rgba(255,255,255,0.04), transparent 40%),
+      radial-gradient(ellipse at 80% 70%, rgba(0,0,0,0.25), transparent 50%),
+      repeating-radial-gradient(circle at 10px 10px, rgba(0,0,0,0.06) 0px, transparent 2px, transparent 6px),
+      linear-gradient(135deg, var(--cork-1), var(--cork-2));
+    background-size: auto, auto, 14px 14px, auto;
+    cursor: grab;
+    overflow: hidden;
+  }
+  #board.panning{cursor:grabbing;}
+
+  #world{
+    position:absolute;
+    top:0; left:0;
+    transform-origin: 0 0;
+    width:6000px;
+    height:4000px;
+  }
+
+  svg#threads{
+    position:absolute; top:0; left:0;
+    width:6000px; height:4000px;
+    pointer-events:none;
+    overflow:visible;
+  }
+
+  .faction-zone{
+    position:absolute;
+    border-radius:40px;
+    filter: blur(0px);
+    opacity:0.16;
+    pointer-events:none;
+    transition: all .25s ease;
+  }
+  .faction-label{
+    position:absolute;
+    font-family: 'Georgia', serif;
+    font-style:italic;
+    font-weight:700;
+    letter-spacing:1px;
+    text-transform:uppercase;
+    opacity:0.5;
+    pointer-events:none;
+    user-select:none;
+    font-size:22px;
+  }
+
+  /* ---------- CHARACTER CARD ---------- */
+  .card{
+    position:absolute;
+    width:160px;
+    background:var(--paper);
+    border-radius:3px;
+    box-shadow: 3px 6px 14px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.15);
+    padding:10px 10px 12px;
+    cursor:grab;
+    user-select:none;
+    transform: rotate(var(--tilt,0deg));
+    transition: box-shadow .15s ease;
+  }
+  .card:active{cursor:grabbing;}
+  .card.dragging{
+    box-shadow: 6px 14px 28px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.2);
+    z-index:50;
+  }
+  .card.selected{
+    outline: 2px solid var(--thread-glow);
+    outline-offset:3px;
+  }
+  .pin{
+    position:absolute;
+    top:-9px; left:50%;
+    transform:translateX(-50%);
+    width:16px; height:16px;
+    border-radius:50%;
+    box-shadow: 0 3px 4px var(--pin-shadow);
+    border: 1px solid rgba(0,0,0,.3);
+    z-index:5;
+  }
+  .photo-frame{
+    width:100%;
+    height:140px;
+    background:#cfc3a4;
+    border:1px solid rgba(0,0,0,.25);
+    overflow:hidden;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    margin-bottom:8px;
+    position:relative;
+  }
+  .photo-frame img{
+    width:100%; height:100%; object-fit:cover;
+    filter: sepia(.18) contrast(1.03);
+  }
+  .photo-frame .ph-fallback{
+    font-family:'Georgia', serif;
+    font-size:46px;
+    font-weight:bold;
+    color: rgba(34,26,18,.35);
+  }
+  .card .name{
+    font-weight:bold;
+    font-size:14px;
+    color:var(--ink);
+    line-height:1.2;
+    text-align:center;
+    border-bottom: 1px dashed rgba(34,26,18,.35);
+    padding-bottom:4px;
+    margin-bottom:4px;
+  }
+  .card .role{
+    font-size:11px;
+    color:var(--ink-soft);
+    text-align:center;
+    font-style:italic;
+    min-height:14px;
+  }
+  .card .faction-tag{
+    margin-top:6px;
+    font-size:9.5px;
+    text-align:center;
+    text-transform:uppercase;
+    letter-spacing:.5px;
+    padding:2px 4px;
+    border-radius:2px;
+    color:#f1e7cf;
+    font-weight:bold;
+  }
+  .card .editbtn{
+    position:absolute;
+    top:3px; right:3px;
+    width:22px;height:22px;
+    background:rgba(34,26,18,.12);
+    border:none;
+    border-radius:50%;
+    font-size:13px;
+    cursor:pointer;
+    line-height:22px;
+    color:var(--ink-soft);
+    opacity:0.55;
+    transition:opacity .15s, background .15s;
+    z-index:10;
+  }
+  .card .editbtn:hover{ opacity:1; background:rgba(34,26,18,.22); }
+  .card:hover .editbtn{opacity:1;}
+
+  /* ---------- THREAD LABEL ---------- */
+  .thread-label{
+    position:absolute;
+    background: #2b2014;
+    color: var(--paper);
+    font-size:10.5px;
+    padding:2px 7px;
+    border-radius:2px;
+    transform: translate(-50%,-50%) rotate(var(--rot,0deg));
+    white-space:nowrap;
+    pointer-events:auto;
+    cursor:pointer;
+    border:1px solid rgba(255,255,255,.15);
+    box-shadow:0 2px 4px rgba(0,0,0,.4);
+    z-index:30;
+  }
+  .thread-label:hover{ background:#a32424; }
+
+  /* ---------- TOP UI ---------- */
+  #topbar{
+    position:absolute; top:0; left:0; right:0;
+    z-index:100;
+    display:flex;
+    align-items:center;
+    gap:10px;
+    padding:12px 16px;
+    background: linear-gradient(to bottom, rgba(20,15,9,.92), rgba(20,15,9,.0));
+    pointer-events:none;
+  }
+  #topbar > *{pointer-events:auto;}
+  .title{
+    font-family:'Georgia', serif;
+    font-style:italic;
+    color:var(--gold);
+    font-size:20px;
+    margin-right:8px;
+    text-shadow:0 2px 4px rgba(0,0,0,.6);
+    user-select:none;
+  }
+  .title small{
+    display:block;
+    font-size:10px;
+    color:#cbb98a;
+    font-style:normal;
+    letter-spacing:2px;
+    text-transform:uppercase;
+  }
+  button.btn{
+    font-family:'Courier New', monospace;
+    font-weight:bold;
+    font-size:12.5px;
+    background:var(--paper);
+    color:var(--ink);
+    border:none;
+    border-radius:3px;
+    padding:9px 13px;
+    cursor:pointer;
+    box-shadow:0 2px 5px rgba(0,0,0,.4);
+    letter-spacing:.3px;
+    text-transform:uppercase;
+  }
+  button.btn:hover{background:var(--paper-dark);}
+  button.btn.primary{ background:var(--thread); color:#fff; }
+  button.btn.primary:hover{ background:var(--thread-glow); }
+  button.btn.ghost{
+    background:rgba(241,231,207,.12);
+    color:var(--paper);
+    box-shadow:none;
+    border:1px solid rgba(241,231,207,.3);
+  }
+  button.btn.ghost:hover{ background:rgba(241,231,207,.22); }
+
+  #zoomctl{
+    position:absolute; bottom:16px; left:16px; z-index:100;
+    display:flex; flex-direction:column; gap:6px;
+  }
+  #zoomctl button{
+    width:34px;height:34px;
+    border-radius:50%;
+    font-size:16px;
+    font-weight:bold;
+    background:var(--paper);
+    border:none;
+    cursor:pointer;
+    box-shadow:0 2px 6px rgba(0,0,0,.4);
+  }
+
+  #hint{
+    position:absolute; bottom:16px; right:16px; z-index:100;
+    color:#cbb98a; font-size:11px; opacity:.6;
+    max-width:240px; text-align:right;
+    user-select:none;
+    line-height:1.5;
+  }
+
+  /* ---------- MODAL ---------- */
+  .overlay{
+    position:fixed; inset:0;
+    background:rgba(15,10,6,.78);
+    display:flex; align-items:center; justify-content:center;
+    z-index:1000;
+  }
+  .modal{
+    background:var(--paper);
+    width:min(420px, 92vw);
+    max-height:88vh;
+    overflow-y:auto;
+    border-radius:4px;
+    padding:22px 22px 18px;
+    box-shadow:0 20px 50px rgba(0,0,0,.6);
+    font-family:'Courier New', monospace;
+    color:var(--ink);
+  }
+  .modal h2{
+    margin:0 0 14px;
+    font-family:'Georgia', serif;
+    font-style:italic;
+    font-size:19px;
+    border-bottom:2px solid var(--ink);
+    padding-bottom:8px;
+  }
+  .field{ margin-bottom:12px; }
+  .field label{
+    display:block;
+    font-size:10.5px;
+    text-transform:uppercase;
+    letter-spacing:.6px;
+    color:var(--ink-soft);
+    margin-bottom:4px;
+    font-weight:bold;
+  }
+  .field input[type=text], .field input[type=url], .field select, .field textarea{
+    width:100%;
+    font-family:'Courier New', monospace;
+    font-size:13.5px;
+    padding:7px 8px;
+    border:1px solid rgba(34,26,18,.35);
+    background:#fbf6ea;
+    color:var(--ink);
+    border-radius:2px;
+  }
+  .field textarea{resize:vertical; min-height:50px;}
+  .field-row{display:flex; gap:8px;}
+  .field-row .field{flex:1;}
+  .color-row{display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;}
+  .color-dot{
+    width:24px;height:24px;border-radius:50%;cursor:pointer;
+    border:2px solid transparent;
+  }
+  .color-dot.active{ border-color:var(--ink); transform:scale(1.1); }
+  .modal-actions{
+    display:flex; justify-content:space-between; align-items:center;
+    margin-top:18px; gap:8px;
+  }
+  .imgrow{display:flex; gap:8px; align-items:center;}
+  .imgrow input[type=file]{ display:none; }
+  .filebtn{
+    font-size:11px; padding:7px 9px; background:#ddd0ad; border:none;
+    border-radius:2px; cursor:pointer; white-space:nowrap;
+  }
+  .preview-thumb{
+    width:42px;height:42px;border-radius:3px;object-fit:cover;
+    border:1px solid rgba(0,0,0,.3); flex-shrink:0;
+  }
+  .small-note{ font-size:10px; color:var(--ink-soft); margin-top:3px; line-height:1.4;}
+
+  .danger-text{ color:#a32424; font-size:11.5px; background:none; border:none; cursor:pointer; text-decoration:underline; font-family:inherit; padding:0;}
+
+  /* relation list inside character modal */
+  .rel-list{ border:1px dashed rgba(34,26,18,.3); border-radius:3px; padding:8px; max-height:140px; overflow-y:auto; }
+  .rel-item{ display:flex; justify-content:space-between; align-items:center; font-size:12px; padding:4px 2px; border-bottom:1px solid rgba(34,26,18,.12);}
+  .rel-item:last-child{border-bottom:none;}
+  .rel-item button{ background:none;border:none;color:#a32424;cursor:pointer;font-size:14px; padding:0 4px;}
+
+  #factionsModal .faction-row{
+    display:flex; align-items:center; gap:8px; margin-bottom:8px;
+  }
+  #factionsModal .faction-row input[type=text]{ flex:1; }
+  #factionsModal .faction-row input[type=color]{ width:34px; height:30px; border:none; padding:0; cursor:pointer; background:none;}
+  #factionsModal .faction-row button{
+    background:none;border:none;color:#a32424;font-size:16px;cursor:pointer;
+  }
+
+  #boardsModal .board-row{
+    display:flex; align-items:center; gap:8px; margin-bottom:8px;
+  }
+  #boardsModal .board-row input[type=text]{ flex:1; }
+  #boardsModal .board-row .board-active-tag{
+    font-size:9px; text-transform:uppercase; letter-spacing:.5px;
+    background:var(--thread); color:#fff; padding:2px 6px; border-radius:2px;
+    white-space:nowrap;
+  }
+  #boardsModal .board-row button.board-switch{
+    background:#ddd0ad; border:none; border-radius:2px; font-size:11px;
+    padding:6px 8px; cursor:pointer; color:var(--ink); white-space:nowrap;
+  }
+  #boardsModal .board-row button.board-del{
+    background:none;border:none;color:#a32424;font-size:16px;cursor:pointer;
+  }
+
+  ::-webkit-scrollbar{ width:8px; }
+  ::-webkit-scrollbar-thumb{ background:rgba(0,0,0,.3); border-radius:4px; }
+
+  @media (max-width: 640px){
+    .title{font-size:16px;}
+    .title small{display:none;}
+    button.btn{padding:8px 10px; font-size:11px;}
+    #hint{display:none;}
+  }
+</style>
+</head>
+<body>
+
+<div id="board">
+  <div id="world">
+    <svg id="threads"></svg>
+    <!-- faction zones, labels, cards injected here -->
+  </div>
+</div>
+
+<div id="topbar">
+  <div class="title">El Tablero <small>mapa de personajes</small></div>
+  <select id="boardSelect" class="btn" style="max-width:160px;"></select>
+  <button class="btn ghost" id="boardMenuBtn" title="Gestionar tableros">⋮</button>
+  <button class="btn primary" id="addCharBtn">+ Personaje</button>
+  <button class="btn" id="linkModeBtn">🧵 Conectar</button>
+  <button class="btn" id="factionsBtn">Bandos</button>
+  <button class="btn ghost" id="resetViewBtn">Centrar</button>
+  <button class="btn ghost" id="exportBtn">Exportar</button>
+  <button class="btn ghost" id="importBtn">Importar</button>
+  <input type="file" id="importFile" accept=".json" style="display:none">
+</div>
+
+<div id="zoomctl">
+  <button id="zoomIn">+</button>
+  <button id="zoomOut">−</button>
+</div>
+
+<div id="hint">Arrastra el corcho para mover la vista · Rueda/pellizco para zoom · Arrastra una ficha para moverla</div>
+
+<!-- ============ CHARACTER MODAL ============ -->
+<div class="overlay" id="charOverlay" style="display:none;">
+  <div class="modal">
+    <h2 id="charModalTitle">Nueva ficha</h2>
+    <div class="field">
+      <label>Nombre</label>
+      <input type="text" id="f-name" placeholder="Nombre del personaje">
+    </div>
+    <div class="field">
+      <label>Cargo / rol</label>
+      <input type="text" id="f-role" placeholder="Ej. Jefe, médico, espía...">
+    </div>
+    <div class="field">
+      <label>Bando / facción</label>
+      <select id="f-faction"></select>
+    </div>
+    <div class="field">
+      <label>Foto</label>
+      <div class="imgrow">
+        <img id="f-preview" class="preview-thumb" src="" style="display:none;">
+        <button type="button" class="filebtn" id="f-uploadBtn">Subir imagen</button>
+        <input type="file" id="f-fileInput" accept="image/*">
+        <span class="small-note" id="f-imgstatus">Sin imagen</span>
+      </div>
+      <div class="small-note">Sube una foto que tengas guardada en tu dispositivo.</div>
+    </div>
+    <div class="field">
+      <label>Notas</label>
+      <textarea id="f-notes" placeholder="Detalles, frases, lo que quieras recordar..."></textarea>
+    </div>
+
+    <div class="field" id="relSection" style="display:none;">
+      <label>Relaciones</label>
+      <div class="rel-list" id="relList"></div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="danger-text" id="deleteCharBtn" style="display:none;">Eliminar personaje</button>
+      <div style="display:flex; gap:8px; margin-left:auto;">
+        <button class="btn" id="cancelCharBtn">Cancelar</button>
+        <button class="btn primary" id="saveCharBtn">Guardar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ RELATION MODAL ============ -->
+<div class="overlay" id="relOverlay" style="display:none;">
+  <div class="modal">
+    <h2>Etiqueta del hilo</h2>
+    <div class="field">
+      <label>¿Qué relación hay?</label>
+      <input type="text" id="rel-label" placeholder="Tío de / Informante de / Rival de / Casado con...">
+    </div>
+    <div class="modal-actions">
+      <button class="danger-text" id="deleteRelBtn" style="display:none;">Eliminar conexión</button>
+      <div style="display:flex; gap:8px; margin-left:auto;">
+        <button class="btn" id="cancelRelBtn">Cancelar</button>
+        <button class="btn primary" id="saveRelBtn">Guardar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ BOARDS MODAL ============ -->
+<div class="overlay" id="boardsModal" style="display:none;">
+  <div class="modal">
+    <h2>Tableros</h2>
+    <div id="boardsList"></div>
+    <button class="btn" id="addBoardBtn" style="margin-top:6px;">+ Nuevo tablero</button>
+    <div class="modal-actions">
+      <div style="margin-left:auto;">
+        <button class="btn primary" id="closeBoardsBtn">Listo</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ FACTIONS MODAL ============ -->
+<div class="overlay" id="factionsModal" style="display:none;">
+  <div class="modal">
+    <h2>Bandos / Facciones</h2>
+    <div id="factionsList"></div>
+    <button class="btn" id="addFactionBtn" style="margin-top:6px;">+ Añadir bando</button>
+    <div class="modal-actions">
+      <div style="margin-left:auto;">
+        <button class="btn primary" id="closeFactionsBtn">Listo</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  const REGISTRY_KEY = "tablero_registry_v1";   // {activeId, boards:[{id,name}]}
+  const BOARD_KEY_PREFIX = "tablero_board_v1_"; // + boardId -> full board state
+
+  const DEFAULT_FACTIONS = [
+    {id:"f1", name:"Bando 1", color:"#a32424"},
+    {id:"f2", name:"Bando 2", color:"#2a4d7a"},
+    {id:"f3", name:"Sin bando", color:"#7a6a4a"}
+  ];
+
+  function emptyBoardState(){
+    return {
+      characters: [],
+      relations: [],
+      factions: DEFAULT_FACTIONS.map(f=>({...f})),
+      view: {x:0, y:0, scale:1}
+    };
+  }
+
+  function uid(prefix){
+    return prefix + "_" + Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
+  }
+
+  // ---------- REGISTRY (list of boards) ----------
+  function loadRegistry(){
+    try{
+      const raw = localStorage.getItem(REGISTRY_KEY);
+      if(!raw) return null;
+      return JSON.parse(raw);
+    }catch(e){ return null; }
+  }
+  function saveRegistry(){
+    try{
+      localStorage.setItem(REGISTRY_KEY, JSON.stringify(registry));
+    }catch(e){ console.warn("No se pudo guardar el registro de tableros", e); }
+  }
+
+  let registry = loadRegistry();
+  if(!registry || !registry.boards || !registry.boards.length){
+    const firstId = uid('board');
+    registry = { activeId: firstId, boards: [{id: firstId, name: "Mi serie"}] };
+    saveRegistry();
+  }
+  if(!registry.activeId || !registry.boards.find(b=>b.id===registry.activeId)){
+    registry.activeId = registry.boards[0].id;
+    saveRegistry();
+  }
+
+  // ---------- BOARD STATE (per-board) ----------
+  function boardStorageKey(id){ return BOARD_KEY_PREFIX + id; }
+
+  function loadBoardState(id){
+    try{
+      const raw = localStorage.getItem(boardStorageKey(id));
+      if(!raw) return null;
+      return JSON.parse(raw);
+    }catch(e){ return null; }
+  }
+  function saveState(){
+    try{
+      localStorage.setItem(boardStorageKey(registry.activeId), JSON.stringify(state));
+    }catch(e){ console.warn("No se pudo guardar", e); }
+  }
+
+  let state = loadBoardState(registry.activeId) || emptyBoardState();
+  // migration safety
+  if(!state.factions || !state.factions.length) state.factions = DEFAULT_FACTIONS.map(f=>({...f}));
+  if(!state.view) state.view = {x:0,y:0,scale:1};
+  if(!state.characters) state.characters = [];
+  if(!state.relations) state.relations = [];
+
+  // ---------- DOM refs ----------
+  const board = document.getElementById('board');
+  const world = document.getElementById('world');
+  const threadsSvg = document.getElementById('threads');
+
+  const WORLD_W = 6000, WORLD_H = 4000;
+
+  // ---------- VIEW (pan/zoom) ----------
+  function applyView(){
+    world.style.transform = `translate(${state.view.x}px, ${state.view.y}px) scale(${state.view.scale})`;
+  }
+
+  let isPanning=false, panStart={x:0,y:0}, viewStart={x:0,y:0};
+  board.addEventListener('mousedown', (e)=>{
+    if(e.target.closest('.card') || e.target.closest('.thread-label')) return;
+    isPanning=true;
+    board.classList.add('panning');
+    panStart = {x:e.clientX, y:e.clientY};
+    viewStart = {x:state.view.x, y:state.view.y};
+  });
+  window.addEventListener('mousemove', (e)=>{
+    if(isPanning){
+      state.view.x = viewStart.x + (e.clientX-panStart.x);
+      state.view.y = viewStart.y + (e.clientY-panStart.y);
+      applyView();
+    }
+    if(dragCard){ handleCardDrag(e.clientX, e.clientY); }
+  });
+  window.addEventListener('mouseup', ()=>{
+    if(isPanning){ isPanning=false; board.classList.remove('panning'); saveState(); }
+    if(dragCard){ endCardDrag(); }
+  });
+
+  // touch support (basic pan + drag)
+  let touchMode=null, lastTouch=null, pinchStartDist=null, pinchStartScale=1;
+  board.addEventListener('touchstart', (e)=>{
+    if(e.touches.length===1){
+      const t = e.touches[0];
+      const cardEl = t.target.closest && t.target.closest('.card');
+      if(cardEl){ return; } // handled by card's own listener
+      touchMode='pan';
+      lastTouch = {x:t.clientX, y:t.clientY};
+    } else if(e.touches.length===2){
+      touchMode='pinch';
+      pinchStartDist = touchDist(e.touches);
+      pinchStartScale = state.view.scale;
+    }
+  }, {passive:true});
+  board.addEventListener('touchmove', (e)=>{
+    if(touchMode==='pan' && e.touches.length===1){
+      const t = e.touches[0];
+      state.view.x += (t.clientX-lastTouch.x);
+      state.view.y += (t.clientY-lastTouch.y);
+      lastTouch={x:t.clientX,y:t.clientY};
+      applyView();
+    } else if(touchMode==='pinch' && e.touches.length===2){
+      const d = touchDist(e.touches);
+      const ratio = d/pinchStartDist;
+      state.view.scale = clamp(pinchStartScale*ratio, 0.25, 2.2);
+      applyView();
+    }
+  }, {passive:true});
+  board.addEventListener('touchend', ()=>{ touchMode=null; saveState(); });
+  function touchDist(touches){
+    const dx = touches[0].clientX-touches[1].clientX;
+    const dy = touches[0].clientY-touches[1].clientY;
+    return Math.hypot(dx,dy);
+  }
+
+  function clamp(v,min,max){ return Math.max(min, Math.min(max, v)); }
+
+  board.addEventListener('wheel', (e)=>{
+    e.preventDefault();
+    const delta = -e.deltaY * 0.001;
+    zoomAt(e.clientX, e.clientY, delta);
+  }, {passive:false});
+
+  function zoomAt(clientX, clientY, delta){
+    const rect = board.getBoundingClientRect();
+    const mx = clientX-rect.left, my = clientY-rect.top;
+    const before = (mx-state.view.x)/state.view.scale;
+    const beforeY = (my-state.view.y)/state.view.scale;
+    state.view.scale = clamp(state.view.scale + delta, 0.25, 2.2);
+    state.view.x = mx - before*state.view.scale;
+    state.view.y = my - beforeY*state.view.scale;
+    applyView();
+    saveState();
+  }
+
+  document.getElementById('zoomIn').onclick = ()=> zoomAt(window.innerWidth/2, window.innerHeight/2, 0.15);
+  document.getElementById('zoomOut').onclick = ()=> zoomAt(window.innerWidth/2, window.innerHeight/2, -0.15);
+  document.getElementById('resetViewBtn').onclick = ()=>{
+    state.view = {x: -((WORLD_W/2)-window.innerWidth/2), y: -((WORLD_H/2)-window.innerHeight/2), scale:1};
+    // better: center on bounding box of cards if any
+    if(state.characters.length){
+      const xs = state.characters.map(c=>c.x), ys = state.characters.map(c=>c.y);
+      const cx = (Math.min(...xs)+Math.max(...xs))/2 + 80;
+      const cy = (Math.min(...ys)+Math.max(...ys))/2 + 100;
+      state.view.scale = 1;
+      state.view.x = window.innerWidth/2 - cx;
+      state.view.y = window.innerHeight/2 - cy;
+    }
+    applyView();
+    saveState();
+  };
+
+  // ---------- FACTION ZONES rendering ----------
+  function factionById(id){ return state.factions.find(f=>f.id===id); }
+
+  function renderFactionZones(){
+    document.querySelectorAll('.faction-zone, .faction-label').forEach(el=>el.remove());
+    state.factions.forEach(f=>{
+      const members = state.characters.filter(c=>c.factionId===f.id);
+      if(members.length===0) return;
+      const xs = members.map(c=>c.x), ys = members.map(c=>c.y);
+      const pad = 110;
+      const minX = Math.min(...xs)-pad, maxX = Math.max(...xs)+180+pad;
+      const minY = Math.min(...ys)-pad, maxY = Math.max(...ys)+220+pad;
+      const zone = document.createElement('div');
+      zone.className='faction-zone';
+      zone.style.left = minX+'px';
+      zone.style.top = minY+'px';
+      zone.style.width = (maxX-minX)+'px';
+      zone.style.height = (maxY-minY)+'px';
+      zone.style.background = f.color;
+      world.appendChild(zone);
+
+      const label = document.createElement('div');
+      label.className='faction-label';
+      label.textContent = f.name;
+      label.style.left = (minX+16)+'px';
+      label.style.top = (minY+8)+'px';
+      label.style.color = f.color;
+      world.appendChild(label);
+    });
+  }
+
+  // ---------- CARD rendering ----------
+  let dragCard=null, dragOffset={x:0,y:0}, dragMoved=false;
+
+  function renderCards(){
+    document.querySelectorAll('.card').forEach(el=>el.remove());
+    state.characters.forEach(c=>{
+      const f = factionById(c.factionId) || state.factions[state.factions.length-1];
+      const card = document.createElement('div');
+      card.className='card';
+      card.dataset.id = c.id;
+      card.style.left = c.x+'px';
+      card.style.top = c.y+'px';
+      card.style.setProperty('--tilt', (c.tilt||0)+'deg');
+
+      const pin = document.createElement('div');
+      pin.className='pin';
+      pin.style.background = f.color;
+      card.appendChild(pin);
+
+      const editBtn = document.createElement('button');
+      editBtn.className='editbtn';
+      editBtn.textContent='✎';
+      editBtn.title='Editar';
+      editBtn.onclick = (e)=>{ e.stopPropagation(); openCharModal(c.id); };
+      card.appendChild(editBtn);
+
+      const photoFrame = document.createElement('div');
+      photoFrame.className='photo-frame';
+      if(c.img){
+        const img = document.createElement('img');
+        img.src = c.img;
+        img.onerror = ()=>{ photoFrame.innerHTML = `<div class="ph-fallback">${(c.name||'?').charAt(0).toUpperCase()}</div>`; };
+        photoFrame.appendChild(img);
+      } else {
+        photoFrame.innerHTML = `<div class="ph-fallback">${(c.name||'?').charAt(0).toUpperCase()}</div>`;
+      }
+      card.appendChild(photoFrame);
+
+      const name = document.createElement('div');
+      name.className='name';
+      name.textContent = c.name || 'Sin nombre';
+      card.appendChild(name);
+
+      const role = document.createElement('div');
+      role.className='role';
+      role.textContent = c.role || '';
+      card.appendChild(role);
+
+      const tag = document.createElement('div');
+      tag.className='faction-tag';
+      tag.style.background = f.color;
+      tag.textContent = f.name;
+      card.appendChild(tag);
+
+      card.addEventListener('mousedown', (e)=>{
+        if(e.target.closest('.editbtn')) return;
+        e.stopPropagation();
+        startCardDrag(c.id, e.clientX, e.clientY, card);
+      });
+      card.addEventListener('touchstart', (e)=>{
+        if(e.target.closest('.editbtn')) return;
+        const t = e.touches[0];
+        startCardDrag(c.id, t.clientX, t.clientY, card);
+      }, {passive:true});
+      card.addEventListener('touchmove', (e)=>{
+        if(dragCard){ const t=e.touches[0]; handleCardDrag(t.clientX, t.clientY); }
+      }, {passive:true});
+      card.addEventListener('touchend', ()=>{ if(dragCard) endCardDrag(); });
+
+      card.addEventListener('click', (e)=>{
+        if(dragMoved) { dragMoved=false; return; }
+        if(linkMode){
+          handleLinkClick(c.id);
+        }
+      });
+
+      world.appendChild(card);
+    });
+  }
+
+  function startCardDrag(id, clientX, clientY, el){
+    dragCard = {id, el};
+    dragMoved = false;
+    const c = state.characters.find(c=>c.id===id);
+    dragOffset = {
+      startClientX: clientX, startClientY: clientY,
+      startX: c.x, startY: c.y
+    };
+    el.classList.add('dragging');
+  }
+  function handleCardDrag(clientX, clientY){
+    if(!dragCard) return;
+    const dx = (clientX - dragOffset.startClientX)/state.view.scale;
+    const dy = (clientY - dragOffset.startClientY)/state.view.scale;
+    if(Math.abs(dx)>3 || Math.abs(dy)>3) dragMoved = true;
+    const c = state.characters.find(c=>c.id===dragCard.id);
+    c.x = dragOffset.startX + dx;
+    c.y = dragOffset.startY + dy;
+    dragCard.el.style.left = c.x+'px';
+    dragCard.el.style.top = c.y+'px';
+    renderThreads();
+    renderFactionZones();
+  }
+  function endCardDrag(){
+    if(dragCard){ dragCard.el.classList.remove('dragging'); }
+    dragCard=null;
+    saveState();
+  }
+
+  // ---------- LINK MODE ----------
+  let linkMode=false, linkFirst=null;
+  const linkModeBtn = document.getElementById('linkModeBtn');
+  linkModeBtn.addEventListener('click', ()=>{
+    linkMode = !linkMode;
+    linkFirst = null;
+    linkModeBtn.classList.toggle('primary', linkMode);
+    linkModeBtn.textContent = linkMode ? '🧵 Elige el 1º personaje…' : '🧵 Conectar';
+  });
+  function handleLinkClick(id){
+    if(!linkFirst){
+      linkFirst = id;
+      linkModeBtn.textContent = '🧵 Elige el 2º personaje…';
+    } else {
+      if(linkFirst!==id){
+        openRelModal(null, linkFirst, id);
+      }
+      linkFirst = null;
+      linkMode = false;
+      linkModeBtn.classList.remove('primary');
+      linkModeBtn.textContent = '🧵 Conectar';
+    }
+  }
+
+  // ---------- THREADS rendering ----------
+  function renderThreads(){
+    threadsSvg.innerHTML = '';
+    document.querySelectorAll('.thread-label').forEach(el=>el.remove());
+
+    const defs = document.createElementNS('http://www.w3.org/2000/svg','defs');
+    threadsSvg.appendChild(defs);
+
+    state.relations.forEach(rel=>{
+      const a = state.characters.find(c=>c.id===rel.from);
+      const b = state.characters.find(c=>c.id===rel.to);
+      if(!a || !b) return;
+      const ax = a.x+80, ay = a.y+90;
+      const bx = b.x+80, by = b.y+90;
+      const mx = (ax+bx)/2, my = (ay+by)/2;
+      // slight curve
+      const dx = bx-ax, dy = by-ay;
+      const dist = Math.hypot(dx,dy) || 1;
+      const curveOffset = clamp(dist*0.12, 12, 60) * (rel.curveSign||1);
+      const nx = -dy/dist, ny = dx/dist;
+      const ctrlX = mx + nx*curveOffset;
+      const ctrlY = my + ny*curveOffset;
+
+      const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('d', `M ${ax} ${ay} Q ${ctrlX} ${ctrlY} ${bx} ${by}`);
+      path.setAttribute('stroke', '#a32424');
+      path.setAttribute('stroke-width', '2.4');
+      path.setAttribute('fill', 'none');
+      path.setAttribute('opacity', '0.88');
+      path.style.filter = 'drop-shadow(0 1px 1px rgba(0,0,0,.5))';
+      threadsSvg.appendChild(path);
+
+      // little pin dots at both ends
+      [[ax,ay],[bx,by]].forEach(([px,py])=>{
+        const dot = document.createElementNS('http://www.w3.org/2000/svg','circle');
+        dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('r', 3.5);
+        dot.setAttribute('fill', '#a32424');
+        threadsSvg.appendChild(dot);
+      });
+
+      if(rel.label){
+        const labelX = ctrlX, labelY = ctrlY;
+        const lbl = document.createElement('div');
+        lbl.className='thread-label';
+        lbl.textContent = rel.label;
+        lbl.style.left = labelX+'px';
+        lbl.style.top = labelY+'px';
+        lbl.title = 'Clic para editar';
+        lbl.addEventListener('click', (e)=>{
+          e.stopPropagation();
+          openRelModal(rel.id, rel.from, rel.to);
+        });
+        world.appendChild(lbl);
+      }
+    });
+  }
+
+  // ============ CHARACTER MODAL LOGIC ============
+  const charOverlay = document.getElementById('charOverlay');
+  const fName = document.getElementById('f-name');
+  const fRole = document.getElementById('f-role');
+  const fFaction = document.getElementById('f-faction');
+  const fNotes = document.getElementById('f-notes');
+  const fPreview = document.getElementById('f-preview');
+  const fImgStatus = document.getElementById('f-imgstatus');
+  const fFileInput = document.getElementById('f-fileInput');
+  let editingCharId = null;
+  let pendingImg = null;
+
+  function populateFactionSelect(){
+    fFaction.innerHTML = '';
+    state.factions.forEach(f=>{
+      const opt = document.createElement('option');
+      opt.value = f.id;
+      opt.textContent = f.name;
+      fFaction.appendChild(opt);
+    });
+  }
+
+  document.getElementById('addCharBtn').onclick = ()=> openCharModal(null);
+  document.getElementById('f-uploadBtn').onclick = ()=> fFileInput.click();
+  fFileInput.addEventListener('change', (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ()=>{
+      pendingImg = reader.result;
+      updateImgPreview();
+    };
+    reader.readAsDataURL(file);
+  });
+  function updateImgPreview(){
+    const src = pendingImg;
+    if(src){
+      fPreview.src = src;
+      fPreview.style.display='inline-block';
+      fImgStatus.textContent = 'Imagen cargada';
+    } else {
+      fPreview.style.display='none';
+      fImgStatus.textContent = 'Sin imagen';
+    }
+  }
+
+  function openCharModal(id){
+    editingCharId = id;
+    populateFactionSelect();
+    pendingImg = null;
+    const relSection = document.getElementById('relSection');
+    const deleteBtn = document.getElementById('deleteCharBtn');
+    if(id){
+      const c = state.characters.find(c=>c.id===id);
+      document.getElementById('charModalTitle').textContent = 'Editar ficha';
+      fName.value = c.name||'';
+      fRole.value = c.role||'';
+      fFaction.value = c.factionId;
+      fNotes.value = c.notes||'';
+      pendingImg = c.img || null;
+      updateImgPreview();
+      deleteBtn.style.display='inline-block';
+      relSection.style.display = 'block';
+      renderRelList(id);
+    } else {
+      document.getElementById('charModalTitle').textContent = 'Nueva ficha';
+      fName.value=''; fRole.value=''; fNotes.value='';
+      fFaction.value = state.factions[0].id;
+      updateImgPreview();
+      deleteBtn.style.display='none';
+      relSection.style.display='none';
+    }
+    charOverlay.style.display='flex';
+    setTimeout(()=>fName.focus(), 50);
+  }
+
+  function renderRelList(charId){
+    const list = document.getElementById('relList');
+    list.innerHTML='';
+    const rels = state.relations.filter(r=>r.from===charId || r.to===charId);
+    if(rels.length===0){
+      list.innerHTML = '<div style="font-size:11px;color:#7a6a55;">Sin conexiones todavía. Usa "Conectar" en la barra superior.</div>';
+      return;
+    }
+    rels.forEach(r=>{
+      const otherId = r.from===charId ? r.to : r.from;
+      const other = state.characters.find(c=>c.id===otherId);
+      const row = document.createElement('div');
+      row.className='rel-item';
+      const dirArrow = r.from===charId ? '→' : '←';
+      row.innerHTML = `<span>${dirArrow} <b>${other ? other.name : '?'}</b>${r.label ? ' — '+r.label : ''}</span>`;
+      const btn = document.createElement('button');
+      btn.textContent = '✕';
+      btn.title = 'Eliminar';
+      btn.onclick = ()=>{
+        state.relations = state.relations.filter(x=>x.id!==r.id);
+        saveState();
+        renderThreads();
+        renderRelList(charId);
+      };
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  }
+
+  document.getElementById('cancelCharBtn').onclick = ()=>{ charOverlay.style.display='none'; };
+  charOverlay.addEventListener('click', (e)=>{ if(e.target===charOverlay) charOverlay.style.display='none'; });
+
+  document.getElementById('saveCharBtn').onclick = ()=>{
+    const name = fName.value.trim();
+    if(!name){ fName.focus(); return; }
+    const img = pendingImg || null;
+    if(editingCharId){
+      const c = state.characters.find(c=>c.id===editingCharId);
+      c.name = name; c.role = fRole.value.trim(); c.factionId = fFaction.value;
+      c.notes = fNotes.value.trim(); c.img = img;
+    } else {
+      // place new card near current viewport center, with slight random offset
+      const rect = board.getBoundingClientRect();
+      const centerWorldX = (rect.width/2 - state.view.x)/state.view.scale;
+      const centerWorldY = (rect.height/2 - state.view.y)/state.view.scale;
+      const jitterX = (Math.random()-0.5)*160;
+      const jitterY = (Math.random()-0.5)*160;
+      state.characters.push({
+        id: uid('c'),
+        name, role: fRole.value.trim(), factionId: fFaction.value,
+        notes: fNotes.value.trim(), img,
+        x: centerWorldX + jitterX - 80,
+        y: centerWorldY + jitterY - 90,
+        tilt: (Math.random()*4-2).toFixed(1)
+      });
+    }
+    saveState();
+    renderCards();
+    renderThreads();
+    renderFactionZones();
+    charOverlay.style.display='none';
+  };
+
+  document.getElementById('deleteCharBtn').onclick = ()=>{
+    if(!editingCharId) return;
+    if(!confirm('¿Eliminar este personaje y todas sus conexiones?')) return;
+    state.characters = state.characters.filter(c=>c.id!==editingCharId);
+    state.relations = state.relations.filter(r=>r.from!==editingCharId && r.to!==editingCharId);
+    saveState();
+    renderCards();
+    renderThreads();
+    renderFactionZones();
+    charOverlay.style.display='none';
+  };
+
+  // ============ RELATION MODAL LOGIC ============
+  const relOverlay = document.getElementById('relOverlay');
+  const relLabelInput = document.getElementById('rel-label');
+  let editingRelId = null, pendingRelFrom=null, pendingRelTo=null;
+
+  function openRelModal(relId, fromId, toId){
+    editingRelId = relId;
+    pendingRelFrom = fromId;
+    pendingRelTo = toId;
+    const deleteBtn = document.getElementById('deleteRelBtn');
+    if(relId){
+      const rel = state.relations.find(r=>r.id===relId);
+      relLabelInput.value = rel.label || '';
+      deleteBtn.style.display='inline-block';
+    } else {
+      relLabelInput.value='';
+      deleteBtn.style.display='none';
+    }
+    relOverlay.style.display='flex';
+    setTimeout(()=>relLabelInput.focus(), 50);
+  }
+  document.getElementById('cancelRelBtn').onclick = ()=>{ relOverlay.style.display='none'; };
+  relOverlay.addEventListener('click', (e)=>{ if(e.target===relOverlay) relOverlay.style.display='none'; });
+  document.getElementById('saveRelBtn').onclick = ()=>{
+    const label = relLabelInput.value.trim();
+    if(editingRelId){
+      const rel = state.relations.find(r=>r.id===editingRelId);
+      rel.label = label;
+    } else {
+      state.relations.push({
+        id: uid('r'), from: pendingRelFrom, to: pendingRelTo, label,
+        curveSign: state.relations.length%2===0 ? 1 : -1
+      });
+    }
+    saveState();
+    renderThreads();
+    relOverlay.style.display='none';
+  };
+  document.getElementById('deleteRelBtn').onclick = ()=>{
+    state.relations = state.relations.filter(r=>r.id!==editingRelId);
+    saveState();
+    renderThreads();
+    relOverlay.style.display='none';
+  };
+
+  // ============ FACTIONS MODAL ============
+  const factionsModal = document.getElementById('factionsModal');
+  document.getElementById('factionsBtn').onclick = ()=>{
+    renderFactionsList();
+    factionsModal.style.display='flex';
+  };
+  document.getElementById('closeFactionsBtn').onclick = ()=>{
+    factionsModal.style.display='none';
+    populateFactionSelect();
+    renderCards();
+    renderFactionZones();
+  };
+  factionsModal.addEventListener('click', (e)=>{ if(e.target===factionsModal){ factionsModal.style.display='none'; populateFactionSelect(); renderCards(); renderFactionZones(); } });
+
+  function renderFactionsList(){
+    const list = document.getElementById('factionsList');
+    list.innerHTML='';
+    state.factions.forEach(f=>{
+      const row = document.createElement('div');
+      row.className='faction-row';
+      row.innerHTML = `
+        <input type="color" value="${f.color}" data-id="${f.id}" class="faction-color">
+        <input type="text" value="${f.name}" data-id="${f.id}" class="faction-name">
+        <button data-id="${f.id}" class="faction-del" title="Eliminar bando">✕</button>
+      `;
+      list.appendChild(row);
+    });
+    list.querySelectorAll('.faction-color').forEach(inp=>{
+      inp.addEventListener('input', (e)=>{
+        const f = state.factions.find(f=>f.id===e.target.dataset.id);
+        f.color = e.target.value;
+        saveState();
+      });
+    });
+    list.querySelectorAll('.faction-name').forEach(inp=>{
+      inp.addEventListener('input', (e)=>{
+        const f = state.factions.find(f=>f.id===e.target.dataset.id);
+        f.name = e.target.value;
+        saveState();
+      });
+    });
+    list.querySelectorAll('.faction-del').forEach(btn=>{
+      btn.addEventListener('click', (e)=>{
+        const id = e.target.dataset.id;
+        if(state.factions.length<=1){ alert('Debe quedar al menos un bando.'); return; }
+        const inUse = state.characters.some(c=>c.factionId===id);
+        if(inUse && !confirm('Hay personajes con este bando. Se moverán al primer bando disponible. ¿Continuar?')) return;
+        state.factions = state.factions.filter(f=>f.id!==id);
+        state.characters.forEach(c=>{ if(c.factionId===id) c.factionId = state.factions[0].id; });
+        saveState();
+        renderFactionsList();
+      });
+    });
+  }
+  document.getElementById('addFactionBtn').onclick = ()=>{
+    state.factions.push({id: uid('f'), name:'Nuevo bando', color:'#777777'});
+    saveState();
+    renderFactionsList();
+  };
+
+  // ============ EXPORT / IMPORT ============
+  document.getElementById('exportBtn').onclick = ()=>{
+    const blob = new Blob([JSON.stringify(state, null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mapa-personajes.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+  document.getElementById('importBtn').onclick = ()=> document.getElementById('importFile').click();
+  document.getElementById('importFile').addEventListener('change', (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ()=>{
+      try{
+        const data = JSON.parse(reader.result);
+        if(!data.characters || !data.factions){ alert('Archivo no válido.'); return; }
+        state = data;
+        if(!state.view) state.view = {x:0,y:0,scale:1};
+        saveState();
+        applyView();
+        populateFactionSelect();
+        renderCards();
+        renderThreads();
+        renderFactionZones();
+      }catch(err){
+        alert('No se pudo leer el archivo: '+err.message);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  });
+
+  // ============ BOARDS (multi-serie) ============
+  const boardSelect = document.getElementById('boardSelect');
+  const boardsModal = document.getElementById('boardsModal');
+
+  function populateBoardSelect(){
+    boardSelect.innerHTML = '';
+    registry.boards.forEach(b=>{
+      const opt = document.createElement('option');
+      opt.value = b.id;
+      opt.textContent = b.name;
+      boardSelect.appendChild(opt);
+    });
+    boardSelect.value = registry.activeId;
+  }
+
+  function switchToBoard(id){
+    if(id===registry.activeId) return;
+    saveState(); // persist current board before leaving it
+    registry.activeId = id;
+    saveRegistry();
+    state = loadBoardState(id) || emptyBoardState();
+    if(!state.factions || !state.factions.length) state.factions = DEFAULT_FACTIONS.map(f=>({...f}));
+    if(!state.view) state.view = {x:0,y:0,scale:1};
+    if(!state.characters) state.characters = [];
+    if(!state.relations) state.relations = [];
+    saveState();
+    populateBoardSelect();
+    populateFactionSelect();
+    applyView();
+    renderCards();
+    renderThreads();
+    renderFactionZones();
+  }
+
+  boardSelect.addEventListener('change', ()=> switchToBoard(boardSelect.value));
+
+  document.getElementById('boardMenuBtn').onclick = ()=>{
+    renderBoardsList();
+    boardsModal.style.display='flex';
+  };
+  document.getElementById('closeBoardsBtn').onclick = ()=>{ boardsModal.style.display='none'; };
+  boardsModal.addEventListener('click', (e)=>{ if(e.target===boardsModal) boardsModal.style.display='none'; });
+
+  function renderBoardsList(){
+    const list = document.getElementById('boardsList');
+    list.innerHTML='';
+    registry.boards.forEach(b=>{
+      const row = document.createElement('div');
+      row.className='board-row';
+      const isActive = b.id===registry.activeId;
+      row.innerHTML = `
+        <input type="text" value="${b.name}" data-id="${b.id}" class="board-name">
+        ${isActive ? '<span class="board-active-tag">Activo</span>' : '<button class="board-switch" data-id="'+b.id+'">Abrir</button>'}
+        <button class="board-del" data-id="${b.id}" title="Eliminar tablero">✕</button>
+      `;
+      list.appendChild(row);
+    });
+    list.querySelectorAll('.board-name').forEach(inp=>{
+      inp.addEventListener('input', (e)=>{
+        const b = registry.boards.find(b=>b.id===e.target.dataset.id);
+        b.name = e.target.value;
+        saveRegistry();
+        populateBoardSelect();
+      });
+    });
+    list.querySelectorAll('.board-switch').forEach(btn=>{
+      btn.addEventListener('click', (e)=>{
+        switchToBoard(e.target.dataset.id);
+        renderBoardsList();
+      });
+    });
+    list.querySelectorAll('.board-del').forEach(btn=>{
+      btn.addEventListener('click', (e)=>{
+        const id = e.target.dataset.id;
+        if(registry.boards.length<=1){ alert('Debe quedar al menos un tablero.'); return; }
+        const b = registry.boards.find(b=>b.id===id);
+        if(!confirm(`¿Eliminar el tablero "${b.name}" y todo su contenido? Esta acción no se puede deshacer.`)) return;
+        const wasActive = id===registry.activeId;
+        registry.boards = registry.boards.filter(b=>b.id!==id);
+        try{ localStorage.removeItem(boardStorageKey(id)); }catch(err){}
+        if(wasActive){
+          registry.activeId = registry.boards[0].id;
+          saveRegistry();
+          state = loadBoardState(registry.activeId) || emptyBoardState();
+          if(!state.factions || !state.factions.length) state.factions = DEFAULT_FACTIONS.map(f=>({...f}));
+          if(!state.view) state.view = {x:0,y:0,scale:1};
+          applyView();
+          renderCards();
+          renderThreads();
+          renderFactionZones();
+          populateFactionSelect();
+        } else {
+          saveRegistry();
+        }
+        populateBoardSelect();
+        renderBoardsList();
+      });
+    });
+  }
+
+  document.getElementById('addBoardBtn').onclick = ()=>{
+    const name = prompt('Nombre del nuevo tablero (p. ej. el nombre de la serie):', 'Nueva serie');
+    if(name===null) return;
+    saveState(); // persist current board first
+    const newId = uid('board');
+    registry.boards.push({id:newId, name: name.trim() || 'Nueva serie'});
+    registry.activeId = newId;
+    saveRegistry();
+    state = emptyBoardState();
+    saveState();
+    populateBoardSelect();
+    populateFactionSelect();
+    applyView();
+    renderCards();
+    renderThreads();
+    renderFactionZones();
+    renderBoardsList();
+  };
+
+  // ============ INIT ============
+  populateBoardSelect();
+  populateFactionSelect();
+  applyView();
+  renderCards();
+  renderThreads();
+  renderFactionZones();
+
+  window.addEventListener('resize', ()=>{ renderThreads(); });
+
+})();
+</script>
+</body>
+</html>
